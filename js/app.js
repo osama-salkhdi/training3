@@ -1,9 +1,9 @@
 // =====================================================================
 //  منصة تدريب أولمبياد الرياضيات — الواجهة
 // =====================================================================
-import { API, DEMO, hashPw, examPublic, resultFor, gradeAttempt } from './api.js?v=4';
-import { importFile, parseText, sanitize, canonNum, isNumQ, numHTML } from './importer.js?v=4';
-import { bars3D, pie3D, legend, cssv } from './charts.js?v=4';
+import { API, DEMO, hashPw, examPublic, resultFor, gradeAttempt } from './api.js?v=6';
+import { importFile, parseText, sanitize, canonNum, isNumQ, numHTML } from './importer.js?v=6';
+import { bars3D, pie3D, legend, cssv } from './charts.js?v=6';
 
 /* ================= utilities ================= */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
@@ -271,6 +271,7 @@ function bindLogin(){$('#loginF').onsubmit=async e=>{e.preventDefault();const f=
   catch(err){$('#lerr').textContent=errMsg(err)}finally{btn.disabled=false}}}
 let subscribed=false,rlT=null;
 async function afterLogin(){
+  setTimeout(()=>finalizeExpired(true),1200);
   if(API.mode==='supabase'){const st=await API.loadAll();const hadSettings=!!st.settings;S=normalize(st);ME=S.users.find(u=>u.id===ME.id)||ME;
     if(isDev()&&!hadSettings){await mutate(S=>{S.settings={...defaultSettings(),initialized:today()};S.stages=seedStages();log('تم تجهيز المنصة لأول مرة')})}
     if(!subscribed){subscribed=true;API.subscribe(()=>{clearTimeout(rlT);rlT=setTimeout(async()=>{if(RUN||$('#modal').classList.contains('open')||(document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)))return;const before=unreadCount();UI.myEx=null;await reload();const after=unreadCount();if(after>before){const n=myNotifs().find(x=>!isRead(x.id));if(n)toast('📬 إشعار جديد: '+n.title)}},1500)})}}
@@ -639,7 +640,7 @@ function examsView(stage){
     if(UI.myEx==='loading')return '<div class="loading">جارٍ تحميل الاختبارات…</div>';const s=myStudent(),myEx=UI.myEx.filter(e=>String(e.stage||'')===String(stage));
     return `<div class="ph"><h3>الاختبارات التجريبية</h3><span class="muted">${s&&s.examNo?'تحتاج رقمك الامتحاني عند بدء كل اختبار':'لم يُحدَّد لك رقم امتحاني بعد، راجع المشرف'}</span></div>
     <div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(290px,1fr))">${myEx.map(e=>{const a=e.attempt,done=a&&a.status==='submitted',p=done?pctOf(a):0,pass=e.passMark==null||p>=e.passMark;
-      return `<div class="svcard"><div class="ph" style="margin:0"><h3>${esc(e.title)}</h3>${done?`<span class="badge ${pass?'b-ok':'b-bad'}">${p}%</span>`:a?'<span class="badge b-warn">لم يكتمل</span>':e.status==='open'?'<span class="badge b-info">متاح</span>':'<span class="badge b-mut">مغلق</span>'}</div>${e.desc?`<div class="muted">${esc(e.desc)}</div>`:''}
+      return `<div class="svcard"><div class="ph" style="margin:0"><h3>${esc(e.title)}</h3>${done?`<span class="badge ${pass?'b-ok':'b-bad'}">${p}%</span>`:a?'<span class="badge b-warn">لم يكتمل</span>':e.status==='open'?'<span class="badge b-info">متاح</span>':'<span class="badge b-mut">مغلق</span>'}</div>${e.desc?`<div class="muted" style="white-space:pre-line">${esc(e.desc)}</div>`:''}
       <div class="muted">${e.kind==='html'?(e.count?e.count+' سؤالاً (ملف HTML)':'اختبار بملف HTML'):e.count+' سؤالاً'} · ${ic('clock','ii')} ${timerLabel(e)}${e.openTo?' · حتى '+fmtD(e.openTo):''}</div>
       ${done?`<div class="muted">العلامة ${fN(a.score)} من ${fN(a.max)} · المدة ${fmtDur(a.duration)}</div><button class="btn" data-act="myResult" data-id="${a.id}" style="align-self:flex-start">عرض النتيجة</button>`:(e.status==='open'||a)?`<button class="btn gold" data-act="startExam" data-id="${e.id}" style="align-self:flex-start">${a?'متابعة الاختبار':'ابدأ الاختبار'}</button>`:''}</div>`}).join('')||'<div class="empty">لا اختبارات حالياً</div>'}</div>`}
   const list=S.exams.filter(e=>String(e.stage||'')===String(stage)).sort((a,b)=>String(b.created||'').localeCompare(String(a.created||'')));
@@ -653,12 +654,13 @@ function examsView(stage){
 function examEditor(ex){const draft=JSON.parse(JSON.stringify(ex));const hasAtt=S.attempts.some(a=>a.examId===ex.id);
   const box=modal(mhead(ex._new?'اختبار جديد':'تعديل الاختبار')+`${hasAtt?'<div class="banner">⚠️ قدّم بعض الطلاب هذا الاختبار. تعديل الإجابات الصحيحة لا يعيد تصحيح المحاولات السابقة.</div>':''}
   <div class="fgrid"><label class="full">عنوان الاختبار<input id="exT" value="${esc(draft.title)}" placeholder="مثلاً: اختبار تجريبي 1"></label>
-  <label class="full">تعليمات للطالب (اختياري)<textarea id="exD" rows="2">${esc(draft.desc||'')}</textarea></label>
+  <label class="full">تعليمات للطالب (اختياري)<textarea id="exD" rows="4">${esc(draft.desc||'')}</textarea></label>
   <label>المرحلة<select id="exTr">${S.stages.map(g=>`<option value="${g.id}" ${String(draft.stage||'1')===g.id?'selected':''}>${esc(g.name)}</option>`).join('')}</select></label>
   <label>المؤقت<select id="exTm"><option value="none" ${draft.timerMode==='none'?'selected':''}>بدون مؤقت</option><option value="total" ${draft.timerMode==='total'?'selected':''}>مؤقت عام: ينتهي الاختبار بانتهائه</option><option value="perQuestion" ${draft.timerMode==='perQuestion'?'selected':''}>مؤقت لكل سؤال</option></select></label>
   <label>مدة الاختبار (دقائق)<input type="number" id="exMin" min="1" value="${esc(draft.totalMinutes??30)}"></label>
   <label>وقت السؤال الافتراضي (ثوانٍ)<input type="number" id="exSec" min="5" value="${esc(draft.perQuestionSec??60)}"></label>
   <label>علامة النجاح (%)<input type="number" id="exPass" min="0" max="100" value="${esc(draft.passMark??50)}"></label>
+  <label>خصم كل إجابة خاطئة (علامة، 0 = بلا خصم)<input type="number" id="exPen" min="0" step="0.25" value="${esc(draft.penalty??0)}"></label>
   <label>الحالة<select id="exSt"><option value="draft" ${draft.status==='draft'?'selected':''}>مسودة</option><option value="open" ${draft.status==='open'?'selected':''}>منشور (مفتوح)</option><option value="closed" ${draft.status==='closed'?'selected':''}>مغلق</option></select></label>
   <label>متاح من (اختياري)<input type="datetime-local" id="exFrom" value="${toLocalInput(draft.openFrom)}"></label>
   <label>متاح حتى (اختياري)<input type="datetime-local" id="exTo" value="${toLocalInput(draft.openTo)}"></label>
@@ -689,7 +691,8 @@ function examEditor(ex){const draft=JSON.parse(JSON.stringify(ex));const hasAtt=
   renderQ();renderH();
   $('#exHtml',box).onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;setHtml(await f.text(),f.name)};
   const addQs=(qs,src)=>{draft.questions.push(...qs);renderQ();const miss=qs.filter(q=>q.correct==null).length;toast(`استُورد ${qs.length} سؤالاً من ${src}${miss?` · ${miss} بلا إجابة صحيحة`:''}`)};
-  $('#exImp',box).onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{toast('جارٍ قراءة الملف…');const r=await importFile(f);addQs(r.questions,r.source);r.warnings.forEach(w=>setTimeout(()=>toast(w),3300))}catch(err){if(/\.html?$/i.test(f.name)){setHtml(await f.text(),f.name)}else toast(errMsg(err),'err')}};
+  const applyMeta=mt=>{if(!mt||typeof mt!=='object')return;const g=id=>$(id,box);if(mt.title)g('#exT').value=mt.title;if(mt.desc)g('#exD').value=Array.isArray(mt.desc)?mt.desc.join('\n'):mt.desc;if(mt.minutes){g('#exTm').value='total';g('#exMin').value=mt.minutes}if(mt.passMark!=null)g('#exPass').value=mt.passMark;if(mt.penalty!=null)g('#exPen').value=mt.penalty;if(mt.showAnswers!=null)g('#exShow').checked=!!mt.showAnswers;if(mt.shuffle!=null)g('#exShuf').checked=!!mt.shuffle;setTimeout(()=>toast('طُبّقت إعدادات الاختبار من الملف (العنوان، التعليمات، المدة، العلامات) ✓'),1800)};
+  $('#exImp',box).onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{toast('جارٍ قراءة الملف…');const r=await importFile(f);addQs(r.questions,r.source);applyMeta(r.meta);r.warnings.forEach(w=>setTimeout(()=>toast(w),3300))}catch(err){if(/\.html?$/i.test(f.name)){setHtml(await f.text(),f.name)}else toast(errMsg(err),'err')}};
   box.addEventListener('input',e=>{const el=e.target;if(el.id==='exHCount'){draft.htmlCount=el.value===''?null:+el.value;return}if(el.id==='exHMax'){draft.maxScore=+el.value||100;return}if(el.dataset.qi==null)return;const q=draft.questions[+el.dataset.qi],k=el.dataset.k;
     if(k==='num'){q.correct=canonNum(el.value);el.closest('.qb-item').classList.toggle('warnq',q.correct==null);return}
     if(k==='text'||k==='explanation')q[k]=el.value;else if(k==='points')q.points=el.value===''?1:+el.value;else if(k==='sec')q.sec=el.value===''?null:+el.value;
@@ -704,7 +707,7 @@ function examEditor(ex){const draft=JSON.parse(JSON.stringify(ex));const hasAtt=
     if(b.dataset.xdel!=null){draft.questions.splice(+b.dataset.xdel,1);renderQ();return}
     if(b.dataset.xmv!=null){const i=+b.dataset.xmv,j=i+ +b.dataset.d;if(j<0||j>=draft.questions.length)return;[draft.questions[i],draft.questions[j]]=[draft.questions[j],draft.questions[i]];renderQ();return}
     if(b.hasAttribute('data-xsave')){const g=id=>$(id,box);const wasOpen=ex.status==='open';
-      Object.assign(draft,{title:g('#exT').value.trim(),desc:g('#exD').value.trim(),trackId:'',stage:g('#exTr').value,timerMode:g('#exTm').value,totalMinutes:+g('#exMin').value||30,perQuestionSec:+g('#exSec').value||60,passMark:g('#exPass').value===''?null:+g('#exPass').value,status:g('#exSt').value,openFrom:g('#exFrom').value?new Date(g('#exFrom').value).toISOString():null,openTo:g('#exTo').value?new Date(g('#exTo').value).toISOString():null,showAnswers:g('#exShow').checked,shuffle:g('#exShuf').checked});
+      Object.assign(draft,{penalty:+g('#exPen').value||0,title:g('#exT').value.trim(),desc:g('#exD').value.trim(),trackId:'',stage:g('#exTr').value,timerMode:g('#exTm').value,totalMinutes:+g('#exMin').value||30,perQuestionSec:+g('#exSec').value||60,passMark:g('#exPass').value===''?null:+g('#exPass').value,status:g('#exSt').value,openFrom:g('#exFrom').value?new Date(g('#exFrom').value).toISOString():null,openTo:g('#exTo').value?new Date(g('#exTo').value).toISOString():null,showAnswers:g('#exShow').checked,shuffle:g('#exShuf').checked});
       if(!draft.title){toast('اكتب عنوان الاختبار','err');return}if(draft.kind==='html'){if(!draft.html){toast('ارفع ملف الاختبار','err');return}draft.questions=[]}else if(!draft.questions.length){toast('أضف سؤالاً واحداً على الأقل','err');return}
       const bad=draft.questions.findIndex(q=>!String(q.text).trim()||(q.type!=='num'&&(q.options||[]).length<2)||q.correct==null);if(bad>=0){toast(`السؤال ${bad+1}: يحتاج نصاً و${draft.questions[bad].type==='num'?'إجابة عددية صحيحة':'خيارين على الأقل وإجابة صحيحة'}`,'err');return}
       const notify=g('#exNotify').checked&&draft.status==='open'&&!wasOpen;const isNew=draft._new;delete draft._new;closeModal();
@@ -719,11 +722,15 @@ function htmlDetHTML(r){const d=htmlDet(r);if(!d.length)return '<div class="note
 // تفاصيل النتيجة (مشتركة بين الطالب والمشرف)
 function resultHTML(r,who){const p=r.max?Math.round(r.score*100/r.max):0,pass=r.passMark==null||p>=r.passMark;const ok=r.questions.filter(q=>q.ok).length;
   return `<div class="rhead"><div class="lg">${logoHTML()}</div><div style="flex:1"><h2>نتيجة: ${esc(r.title)}</h2><div class="muted">${who?esc(who)+' · ':''}${r.finished_at?fmtD(r.finished_at):''}${r.late?' · <span class="badge b-warn">تجاوز الوقت</span>':''}</div></div>${ring(p,pass?'#2f855a':'#c0392b',true)}</div>
-  <div class="stats3"><div>العلامة<b><span dir="ltr">${fN(r.score)} / ${fN(r.max)}</span></b></div><div>النسبة<b>${p}%</b></div><div>${pass?'✅':'❌'} النتيجة<b>${r.passMark==null?'—':pass?'ناجح':'لم ينجح'}</b></div>${r.kind==='html'?(()=>{const d=htmlDet(r);return d.length?`<div>الإجابات الصحيحة<b>${d.filter(x=>x.g).length} من ${d.length}</b></div>`:''})():`<div>الإجابات الصحيحة<b>${ok} من ${r.questions.length}</b></div>`}<div>${ic('clock','ii')} المدة<b>${fmtDur(r.duration)}</b></div></div>
+  <div class="stats3"><div>العلامة<b><span dir="ltr">${fN(r.score)} / ${fN(r.max)}</span></b></div><div>النسبة<b>${p}%</b></div><div>${pass?'✅':'❌'} النتيجة<b>${r.passMark==null?'—':pass?'ناجح':'لم ينجح'}</b></div>${r.kind==='html'?(()=>{const d=htmlDet(r);return d.length?`<div>الإجابات الصحيحة<b>${d.filter(x=>x.g).length} من ${d.length}</b></div>`:''})():`<div>الإجابات الصحيحة<b>${ok} من ${r.questions.length}</b></div>`}${r.penalty&&r.kind!=='html'?(()=>{const wr=r.questions.filter(q=>!q.ok&&q.chosen!=null).length;return `<div>الخصم (${wr} خطأ)<b dir="ltr">−${fN(wr*r.penalty)}</b></div>`})():''}<div>${ic('clock','ii')} المدة<b>${fmtDur(r.duration)}</b></div></div>
   ${r.kind==='html'?htmlDetHTML(r):r.showAnswers?`<h3>مراجعة الإجابات</h3>${r.questions.map((q,i)=>{const nq=isNumQ(q),ch=nq?(q.chosenText??q.chosen):q.chosen,skip=ch==null||ch==='';return `<div class="rq ${q.ok?'ok':skip?'skip':'bad'}"><div class="rqh"><b>${i+1}.</b> <span class="qt">${sanitize(q.text)}</span><span class="badge ${q.ok?'b-ok':skip?'b-mut':'b-bad'}">${q.ok?'✓ صحيحة':skip?'لم يُجب':'✗ خاطئة'}</span></div>
     ${nq?`<div class="ropts"><div class="ro ${q.ok?'c':skip?'':'w'}"><span class="lt">✎</span><span>إجابتك: ${skip?'—':numHTML(String(ch).replace(/^\?/,''))}</span></div>${q.ok?'':`<div class="ro c"><span class="lt">✓</span><span>الإجابة الصحيحة: ${numHTML(q.correctText??q.correct)}</span></div>`}</div>`:`<div class="ropts">${q.options.map((o,k)=>`<div class="ro ${k===q.correct?'c':''} ${k===q.chosen&&!q.ok?'w':''}"><span class="lt">${LET[k]||k+1}</span><span>${sanitize(o)}</span>${k===q.correct?'<small>الإجابة الصحيحة</small>':k===q.chosen?'<small>إجابتك</small>':''}</div>`).join('')}</div>`}
     ${q.explanation?`<div class="note" style="margin-top:6px">💡 ${sanitize(q.explanation)}</div>`:''}${q.time!=null?`<small class="muted">الوقت: ${fmtDur(q.time)}</small>`:''}</div>`}).join('')}`:'<div class="note">لا يعرض هذا الاختبار الإجابات الصحيحة بعد التسليم.</div>'}`}
-VIEWS.exam=id=>{if(!isStaff())return '';const e=S.exams.find(x=>x.id===id);if(!e)return '<div class="panel">الاختبار غير موجود</div>';
+// إنهاء المحاولات التي انتهى وقتها تلقائياً وحساب علاماتها (يعمل عند دخول المشرف وفتح صفحة أي اختبار)
+let FIN_T=0;
+async function finalizeExpired(force){if(!ME||!isStaff())return;if(!force&&Date.now()-FIN_T<45000)return;FIN_T=Date.now();
+  try{const n=+(await API.finalizeExpired())||0;if(n>0){if(API.mode==='supabase')await reload();else{S=normalize(await API.loadAll());render()}toast(`أُنهيت ${n} محاولة انتهى وقتها وحُسبت علاماتها ✓`)}}catch(e){console.error('finalizeExpired',e)}}
+VIEWS.exam=id=>{if(!isStaff())return '';setTimeout(()=>finalizeExpired(),50);const e=S.exams.find(x=>x.id===id);if(!e)return '<div class="panel">الاختبار غير موجود</div>';
   const atts=S.attempts.filter(a=>a.examId===id),done=atts.filter(a=>a.status==='submitted'),prog=atts.filter(a=>a.status!=='submitted'),tg=examTargets(e);
   const dir=UI.exSort||'asc';const rows=[...done].sort((a,b)=>dir==='asc'?pctOf(a)-pctOf(b)||(a.duration-b.duration):pctOf(b)-pctOf(a)||(a.duration-b.duration));
   const ps=done.map(pctOf),avg=ps.length?Math.round(ps.reduce((a,b)=>a+b,0)/ps.length):null,passN=e.passMark==null?null:ps.filter(p=>p>=e.passMark).length,avgD=done.length?Math.round(done.reduce((a,x)=>a+(x.duration||0),0)/done.length):null;
@@ -758,7 +765,7 @@ let RUN=null;
 function seeded(str){let h=1779033703^str.length;for(let i=0;i<str.length;i++){h=Math.imul(h^str.charCodeAt(i),3432918353);h=h<<13|h>>>19}return()=>{h=Math.imul(h^h>>>16,2246822507);h=Math.imul(h^h>>>13,3266489909);return((h^=h>>>16)>>>0)/4294967296}}
 function shuffled(n,rnd){const a=[...Array(n).keys()];for(let i=n-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 function startExamPrompt(id){const e=(UI.myEx||[]).find(x=>x.id===id)||{};
-  formModal({title:'بدء الاختبار: '+esc(e.title||''),fields:[{type:'html',html:`<div class="full note">${e.kind==='html'?'اختبار بملف كامل'+(e.count?' ('+e.count+' سؤالاً)':''):(e.count||'')+' سؤالاً'} · ${timerLabel(e)}${e.timerMode==='total'?'. يبدأ العد فور الدخول، ويُسلَّم الاختبار تلقائياً عند انتهاء الوقت':e.timerMode==='perQuestion'?'. لكل سؤال وقته، ولا يمكن الرجوع إلى سؤال سابق':''}.</div>`},{name:'no',label:'الرقم الامتحاني',required:true,full:true,ltr:true,ac:'off',ph:'مثلاً 1001'}],submit:'دخول الاختبار',
+  formModal({title:'بدء الاختبار: '+esc(e.title||''),fields:[{type:'html',html:`${e.desc?`<div class="full note" style="white-space:pre-line;margin-bottom:6px">${esc(e.desc)}</div>`:''}${e.penalty?`<div class="full muted">⚠️ يُخصم ${fN(e.penalty)} علامة على كل إجابة خاطئة، ولا يُخصم شيء على السؤال المتروك.</div>`:''}<div class="full note">${e.kind==='html'?'اختبار بملف كامل'+(e.count?' ('+e.count+' سؤالاً)':''):(e.count||'')+' سؤالاً'} · ${timerLabel(e)}${e.timerMode==='total'?'. يبدأ العد فور الدخول، ويُسلَّم الاختبار تلقائياً عند انتهاء الوقت':e.timerMode==='perQuestion'?'. لكل سؤال وقته، ولا يمكن الرجوع إلى سؤال سابق':''}.</div>`},{name:'no',label:'الرقم الامتحاني',required:true,full:true,ltr:true,ac:'off',ph:'مثلاً 1001'}],submit:'دخول الاختبار',
     onSubmit:async d=>{const r=await API.startExam(id,d.no);if(r.finished){toast('انتهى وقت الاختبار وسُلِّمت إجاباتك المحفوظة');UI.myEx=null;const res=await API.examResult(r.attempt_id);showResult(res);return}runExam(r)}})}
 function runExam(r){
   if(r.kind==='html'&&r.html){runHtmlExam(r);return}
@@ -790,7 +797,10 @@ async function htmlSubmit(score,max,details,timeout){const R=RUN;if(!R||R.done||
       toast(`سُلِّم الاختبار ✓ علامتك ${fN(res.score)} من ${fN(res.max)}`);const b=$('#erHClose');if(b){b.style.display='';b.onclick=()=>{closeRunner();showResult(res)}}
       if(timeout){closeRunner();showResult(res)}return}catch(e){console.error(e);await new Promise(x=>setTimeout(x,1500*(i+1)))}}
   R.busy=false;toast('تعذّر إرسال العلامة. تحقق من الاتصال ثم أعد المحاولة.','err')}
+let HPROG=null;
 window.addEventListener('message',e=>{if(!RUN||!RUN.html)return;const f=$('#erFrame');if(!f||e.source!==f.contentWindow)return;const d=e.data||{};
+  if(d.type==='olymp-exam-progress'&&!RUN.done){const R=RUN,det=d.details&&typeof d.details==='object'?d.details:{};const pay=Object.assign({},det,{__score:Number(d.score)||0,__max:d.max!=null?Number(d.max):null});
+    clearTimeout(HPROG);HPROG=setTimeout(()=>{if(RUN===R&&!R.done)API.saveExamProgress(R.r.attempt_id,pay).catch(err=>console.error(err))},1500);return}
   if(d.type==='olymp-exam-result')htmlSubmit(Number(d.score)||0,d.max!=null?Number(d.max):null,d.details&&typeof d.details==='object'?d.details:{},false)});
 const qNow=()=>RUN.r.questions[RUN.order[RUN.idx]];
 function qSec(q){return +q.sec||+RUN.r.perQuestionSec||60}
@@ -1182,5 +1192,6 @@ let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>
     }else{S=normalize(state);ME=me;if(ME)await afterLogin()}
   }catch(e){console.error(e);$('#root').innerHTML=`<div class="loading"><div class="panel" style="max-width:520px">تعذّر الاتصال بالخادم: ${esc(errMsg(e))}<br><br><button class="btn pri" onclick="location.reload()">إعادة المحاولة</button></div></div>`;return}
   ROUTE=location.hash.slice(1)||'home';render();
+    setTimeout(()=>finalizeExpired(true),1500);
 })();
 window.__app={get S(){return S},get ME(){return ME},reviewBox,API};

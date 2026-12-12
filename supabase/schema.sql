@@ -548,7 +548,8 @@ language sql stable as $$
     'perQuestionSec', public._num(e.data->>'perQuestionSec'), 'limitSec', public._exam_limit_sec(e),
     'shuffle', coalesce((e.data->>'shuffle')::boolean, false), 'showAnswers', coalesce((e.data->>'showAnswers')::boolean, true),
     'passMark', public._num(e.data->>'passMark'), 'openFrom', e.data->>'openFrom', 'openTo', e.data->>'openTo',
-    'count', jsonb_array_length(coalesce(e.data->'questions','[]'::jsonb))) $$;
+    'count', case when e.data->>'kind' = 'html' then public._num(e.data->>'htmlCount') else jsonb_array_length(coalesce(e.data->'questions','[]'::jsonb)) end,
+    'kind', coalesce(e.data->>'kind','questions'), 'penalty', coalesce(public._num(e.data->>'penalty'),0)) $$;
 
 -- إنهاء المحاولة وحساب العلامة من الأسئلة المخزنة على الخادم
 create or replace function public._finalize_attempt(p_id text) returns void
@@ -559,18 +560,26 @@ begin
   select * into a from public.exam_attempts where id = p_id for update;
   if not found or a.status = 'submitted' then return; end if;
   select * into e from public.exams where id = a.exam_id;
+  if e.data->>'kind' = 'html' then
+    -- اختبار HTML لم يُسلَّم من داخل الملف (انتهى الوقت): آخر علامة جزئية حفظها الملف أثناء الحل، وإلا 0
+    v_max := coalesce(public._num(a.answers->>'__max'), public._num(e.data->>'maxScore'), 100);
+    v_score := least(greatest(coalesce(public._num(a.answers->>'__score'), 0), 0), v_max);
+  end if;
   for q in select * from jsonb_array_elements(coalesce(e.data->'questions','[]'::jsonb)) loop
     v_pts := coalesce(public._num(q->>'points'), 1);
     v_max := v_max + v_pts;
     if (a.answers->>(q->>'id')) is not null and (a.answers->>(q->>'id')) = (q->>'correct') then
       v_score := v_score + v_pts;
+    elsif coalesce(a.answers->>(q->>'id'),'') <> '' then
+      -- خصم الإجابة الخاطئة (إن حدّده المشرف)
+      v_score := v_score - coalesce(public._num(e.data->>'penalty'), 0);
     end if;
   end loop;
   v_lim := public._exam_limit_sec(e);
   v_el := extract(epoch from now() - a.started_at);
   update public.exam_attempts set status = 'submitted', finished_at = now(),
          duration_sec = case when v_lim is not null then least(v_el, v_lim)::int else v_el::int end,
-         score = v_score, max_score = v_max, late = (v_lim is not null and v_el > v_lim + 60)
+         score = greatest(v_score, 0), max_score = v_max, late = (v_lim is not null and v_el > v_lim + 60)
    where id = p_id;
 end $$;
 revoke all on function public._finalize_attempt(text) from public, anon, authenticated;
@@ -625,7 +634,8 @@ begin
            'points', coalesce(public._num(q->>'points'),1), 'sec', public._num(q->>'sec'))), '[]'::jsonb)
     into qs from jsonb_array_elements(coalesce(e.data->'questions','[]'::jsonb)) q;
   return public._exam_public(e) || jsonb_build_object('attempt_id', a.id, 'started_at', a.started_at, 'server_now', now(),
-         'answers', a.answers, 'student_name', v_name, 'exam_no', v_no, 'questions', qs);
+         'answers', a.answers, 'student_name', v_name, 'exam_no', v_no, 'questions', qs,
+         'html', case when e.data->>'kind' = 'html' then e.data->>'html' end);
 end $$;
 
 -- حفظ الإجابات أثناء الاختبار (حماية من انقطاع الإنترنت)
@@ -659,13 +669,38 @@ begin
            'points', coalesce(public._num(q->>'points'),1), 'chosen', public._num(a.answers->>(q->>'id')),
            'correct', case when v_show then public._num(q->>'correct') end,
            'explanation', case when v_show then q->>'explanation' end,
+           'chosenText', a.answers->>(q->>'id'), 'correctText', case when v_show then q->>'correct' end,
            'ok', (a.answers->>(q->>'id')) is not null and (a.answers->>(q->>'id')) = (q->>'correct'),
            'time', public._num(a.q_times->>(q->>'id')))), '[]'::jsonb)
     into qs from jsonb_array_elements(coalesce(e.data->'questions','[]'::jsonb)) q;
   return public._exam_public(e) || jsonb_build_object('attempt_id', a.id, 'score', a.score, 'max', a.max_score,
          'duration', a.duration_sec, 'started_at', a.started_at, 'finished_at', a.finished_at, 'late', a.late,
-         'showAnswers', v_show, 'questions', qs);
+         'showAnswers', v_show, 'questions', qs,
+         'details', case when e.data->>'kind' = 'html' then a.answers end);
 end $$;
+
+-- تسليم اختبار HTML: الملف نفسه يصحّح ويرسل العلامة والتفاصيل
+create or replace function public.submit_exam_html(p_attempt text, p_score numeric, p_max numeric, p_details jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a public.exam_attempts%rowtype; e public.exams%rowtype; v_lim numeric; v_el numeric; v_max numeric;
+begin
+  select * into a from public.exam_attempts where id = p_attempt and user_id = auth.uid() for update;
+  if not found then raise exception 'محاولة غير موجودة'; end if;
+  if a.status = 'submitted' then return public.exam_result(p_attempt); end if;
+  select * into e from public.exams where id = a.exam_id;
+  if coalesce(e.data->>'kind','') <> 'html' then raise exception 'هذا الاختبار ليس اختبار HTML'; end if;
+  v_lim := public._exam_limit_sec(e);
+  v_el := extract(epoch from now() - a.started_at);
+  v_max := greatest(coalesce(p_max, public._num(e.data->>'maxScore'), 100), 0);
+  update public.exam_attempts set status = 'submitted', finished_at = now(),
+         duration_sec = case when v_lim is not null then least(v_el, v_lim)::int else v_el::int end,
+         score = least(greatest(coalesce(p_score,0), 0), v_max), max_score = v_max,
+         answers = coalesce(p_details, '{}'::jsonb), late = (v_lim is not null and v_el > v_lim + 120)
+   where id = p_attempt;
+  return public.exam_result(p_attempt);
+end $$;
+revoke all on function public.submit_exam_html(text, numeric, numeric, jsonb) from public, anon;
+grant execute on function public.submit_exam_html(text, numeric, numeric, jsonb) to authenticated;
 
 -- التسليم النهائي
 create or replace function public.submit_exam(p_attempt text, p_answers jsonb, p_qtimes jsonb) returns jsonb
@@ -689,6 +724,23 @@ end $$;
 
 revoke all on function public.list_my_exams() from public, anon;
 revoke all on function public.start_exam(text, text) from public, anon;
+-- إنهاء كل المحاولات التي تجاوزت وقتها (+ دقيقة سماح) وحساب علاماتها؛ تُستدعى من لوحة المشرف وتصلح لـ pg_cron
+create or replace function public.finalize_expired_attempts() returns integer
+language plpgsql security definer set search_path = public as $$
+declare r record; n integer := 0; v_lim numeric;
+begin
+  for r in select a.id, a.started_at, e as ex from public.exam_attempts a join public.exams e on e.id = a.exam_id
+           where a.status <> 'submitted' loop
+    v_lim := public._exam_limit_sec(r.ex);
+    if v_lim is not null and extract(epoch from now() - r.started_at) > v_lim + 60 then
+      perform public._finalize_attempt(r.id); n := n + 1;
+    end if;
+  end loop;
+  return n;
+end $$;
+revoke all on function public.finalize_expired_attempts() from public, anon;
+grant execute on function public.finalize_expired_attempts() to authenticated;
+
 revoke all on function public.save_exam_progress(text, jsonb) from public, anon;
 revoke all on function public.exam_result(text) from public, anon;
 revoke all on function public.submit_exam(text, jsonb, jsonb) from public, anon;

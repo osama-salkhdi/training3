@@ -62,13 +62,14 @@ export function examPublic(e) {
   return { id: e.id, title: e.title || '', desc: e.desc || '', status: e.status || 'draft', trackId: e.trackId || '', stage: e.stage || '', timerMode: e.timerMode || 'none',
     totalMinutes: num(e.totalMinutes), perQuestionSec: num(e.perQuestionSec), limitSec: examLimitSec(e), shuffle: !!e.shuffle,
     showAnswers: e.showAnswers !== false, passMark: num(e.passMark), openFrom: e.openFrom || null, openTo: e.openTo || null,
-    count: e.kind === 'html' ? num(e.htmlCount) : (e.questions || []).length, kind: e.kind || 'questions' };
+    count: e.kind === 'html' ? num(e.htmlCount) : (e.questions || []).length, kind: e.kind || 'questions', penalty: num(e.penalty) || 0 };
 }
 export function gradeAttempt(e, answers) {
   let score = 0, max = 0;
-  if (e.kind === 'html') max = num(e.maxScore) ?? 100;
-  for (const q of e.questions || []) { const p = num(q.points) ?? 1; max += p; if (answers[q.id] != null && String(answers[q.id]) === String(q.correct)) score += p; }
-  return { score, max };
+  if (e.kind === 'html') { max = num((answers || {}).__max) ?? num(e.maxScore) ?? 100; score = num((answers || {}).__score) ?? 0; return { score: Math.max(0, Math.min(score, max)), max }; }
+  const pen = num(e.penalty) || 0;
+  for (const q of e.questions || []) { const p = num(q.points) ?? 1; max += p; if (answers[q.id] != null && String(answers[q.id]) !== '' ) { if (String(answers[q.id]) === String(q.correct)) score += p; else score -= pen; } }
+  return { score: Math.max(0, score), max };
 }
 export function resultFor(e, a, show) {
   return { ...examPublic(e), attempt_id: a.id, score: a.score, max: a.max, duration: a.duration, started_at: a.startedAt, finished_at: a.finishedAt, late: a.late, showAnswers: show,
@@ -186,6 +187,12 @@ const demoApi = {
     await this.commit(null, S);
     return { ...examPublic(e), attempt_id: a.id, started_at: a.startedAt, server_now: new Date().toISOString(), answers: a.answers, student_name: st.name, exam_no: st.examNo,
       questions: (e.questions || []).map(q => ({ id: q.id, text: q.text, options: q.options || [], points: num(q.points) ?? 1, sec: num(q.sec) })), html: e.kind === 'html' ? e.html : null };
+  },
+  async finalizeExpired() {
+    const S = this.get(); let n = 0;
+    for (const a of S.attempts) { if (a.status === 'submitted') continue; const e = S.exams.find(x => x.id === a.examId); if (!e) continue; const lim = examLimitSec(e);
+      if (lim != null && (Date.now() - new Date(a.startedAt)) / 1000 > lim + 60) { demoFinalize(e, a); n++; } }
+    if (n) await this.commit(null, S); return n;
   },
   async submitExamHtml(aid, score, max, details) {
     const S = this.get(), a = S.attempts.find(x => x.id === aid && x.userId === this.me.id); if (!a) throw new Error('محاولة غير موجودة');
@@ -317,6 +324,7 @@ const sbApi = {
   listMyExams() { return this.rpc('list_my_exams', {}); },
   startExam(id, no) { return this.rpc('start_exam', { p_exam: id, p_exam_no: String(no || '').trim() }); },
   saveExamProgress(aid, answers) { return this.rpc('save_exam_progress', { p_attempt: aid, p_answers: answers }); },
+  finalizeExpired() { return this.rpc('finalize_expired_attempts', {}); },
   submitExam(aid, answers, qtimes) { return this.rpc('submit_exam', { p_attempt: aid, p_answers: answers, p_qtimes: qtimes }); },
   examResult(aid) { return this.rpc('exam_result', { p_attempt: aid }); },
   submitExamHtml(aid, score, max, details) { return this.rpc('submit_exam_html', { p_attempt: aid, p_score: score, p_max: max, p_details: details || {} }); },

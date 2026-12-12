@@ -76,6 +76,18 @@ export function parseJsLiteral(src) {
 }
 
 // يجد المصفوفة بعد const/let/var QUESTIONS = (أو أي اسم مشابه) ويقتطعها بموازنة الأقواس
+// إعدادات الاختبار الاختيارية: const QMETA = { title, desc, minutes, points, penalty, passMark, showAnswers, shuffle }
+export function extractMeta(text) {
+  const m = /(?:const|let|var|window\.)\s*QMETA\s*=\s*\{/.exec(text); if (!m) return null;
+  let i = m.index + m[0].length - 1, depth = 0, q = null;
+  for (let j = i; j < text.length; j++) {
+    const c = text[j];
+    if (q) { if (c === '\\') { j++; continue; } if (c === q) q = null; continue; }
+    if (c === '"' || c === "'" || c === '`') { q = c; continue; }
+    if (c === '{') depth++; else if (c === '}') { depth--; if (depth === 0) { const src = text.slice(i, j + 1); try { return JSON.parse(src); } catch (e) { try { return parseJsLiteral(src); } catch (e2) { return null; } } } }
+  }
+  return null;
+}
 export function extractArray(text, names = ['QUESTIONS', 'questions', 'QUIZ', 'quiz', 'DATA', 'data']) {
   for (const n of names) {
     const re = new RegExp('(?:const|let|var|window\\.)\\s*' + n + '\\s*=\\s*\\[', 'g');
@@ -215,7 +227,7 @@ export async function importFile(file) {
   const arr = extractArray(text);
   if (arr) {
     let data; try { data = JSON.parse(arr); } catch (e) { data = parseJsLiteral(arr); }
-    return { questions: normalizeQuestions(data), source: 'HTML (QUESTIONS)', warnings };
+    return { questions: normalizeQuestions(data), source: 'HTML (QUESTIONS)', warnings, meta: extractMeta(text) };
   }
   const qs = parseText(/<[a-z][\s\S]*>/i.test(text) ? htmlToText(text) : text);
   if (!qs.length) throw new Error('لم أجد مصفوفة QUESTIONS ولا أسئلة مرقّمة في الملف.');
@@ -223,7 +235,7 @@ export async function importFile(file) {
 }
 
 /* ---------- 5) منقّح HTML للأسئلة (يسمح بالتنسيق والكسور والمعادلات فقط) ---------- */
-const OK_TAGS = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'SUP', 'SUB', 'BR', 'SPAN', 'DIV', 'P', 'SMALL', 'CODE', 'PRE', 'TABLE', 'TBODY', 'TR', 'TD', 'TH', 'UL', 'OL', 'LI', 'IMG',
+const OK_TAGS = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'SUP', 'SUB', 'BR', 'SPAN', 'DIV', 'P', 'SMALL', 'CODE', 'PRE', 'TABLE', 'TBODY', 'TR', 'TD', 'TH', 'UL', 'OL', 'LI', 'IMG', 'DETAILS', 'SUMMARY', 'HR', 'THEAD',
   'MATH', 'MI', 'MN', 'MO', 'MROW', 'MFRAC', 'MSUP', 'MSUB', 'MSQRT', 'MROOT', 'MTEXT', 'MSPACE', 'MSUBSUP', 'MOVER', 'MUNDER', 'MTABLE', 'MTR', 'MTD']);
 const OK_STYLE = /^(color|background-color|font-weight|font-style|font-size|text-align|vertical-align|display|border-bottom|border-top|padding[\w-]*|margin[\w-]*|line-height|direction|width|text-decoration)$/i;
 export function sanitize(html) {
